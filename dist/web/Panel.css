@@ -1,0 +1,56 @@
+html[data-preview-toolbar-pending] #preview-panel-devtools { visibility: hidden }
+.toolbar[data-pnt-tools]:not(.hide) { padding-right: 56px !important }
+#preview-panel-devtools, #cc-devtools-root, #pnt-pick span {
+    font: 13px/1.45 system-ui,"Microsoft YaHei UI",sans-serif;
+    font-variant-numeric: tabular-nums;
+    background: #191e25;
+    color: #e7effa;
+    border: 1px solid #3c4551;
+    border-radius: 10px;
+    box-sizing: border-box;
+    position: fixed;
+    z-index: 8890;
+    right: 8px;
+}
+#preview-panel-devtools { width: 34px; height: 34px; padding: 7px; cursor: pointer; right: 12px }
+#preview-panel-devtools[aria-expanded=true], #preview-panel-devtools:hover { background: #29465b; color: #a6ddff }
+#preview-panel-devtools:disabled { opacity: .55 }
+#cc-devtools-root {
+    bottom: 8px;
+    display: grid;
+    grid-template-rows: 40px 38px var(--tree, 39%) 8px 38px auto 1fr;
+    grid-template-columns: minmax(0,1fr);
+    text-align: left;
+    box-shadow: 0 8px 32px #0003;
+    color-scheme: dark;
+}
+#cc-devtools-root * { box-sizing: border-box; font-family: inherit; scrollbar-width: thin; scrollbar-color: #485360 transparent }
+#cc-devtools-root [hidden] { display: none }
+#cc-devtools-root header { display: flex; gap: 6px; align-items: center; padding: 0 12px; background: #242c36; font-size: 14px; font-weight: 600 }
+#cc-devtools-root header:first-of-type { border-radius: 10px 10px 0 0 }
+#cc-devtools-root button { color: inherit; font-size: 13px; background: transparent; border: 0; border-radius: 5px; padding: 4px 7px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#cc-devtools-root button:hover { background: #303c49 }
+#cc-devtools-root :is(button,input):focus-visible { outline: 1px solid #84c6f1; outline-offset: -1px }
+#cc-devtools-root .ccdev-picker { margin-left: auto; font-size: 22px; line-height: 22px }
+#cc-devtools-root .pnt-close { font-size: 18px }
+#cc-devtools-root .ccdev-picker[aria-pressed=true], #cc-devtools-root .selected { color: #a0dcff; background: #243e54 }
+#cc-devtools-root input { border: 1px solid #39434f; border-radius: 5px; background: #11161d; color: inherit; padding: 4px 7px; min-width: 0; font-size: 13px }
+#cc-devtools-root input[type=search] { margin: 5px 9px }
+#cc-devtools-root .pnt-tree { overflow: auto; margin: 2px 6px; outline: 0 }
+#cc-devtools-root .pnt-tree>div { position: relative }
+#cc-devtools-root .tree-row { position: absolute; width: 100%; height: 26px; text-align: left; left: 0 }
+#cc-devtools-root .tree-row span { display: inline-block; width: 18px; color: #90b6d5 }
+#cc-devtools-root .pnt-edge { position: absolute; left: -6px; top: 0; bottom: 0; width: 12px; cursor: ew-resize; touch-action: none }
+#cc-devtools-root .pnt-split { cursor: ns-resize; touch-action: none }
+#cc-devtools-root :is(.pnt-edge,.pnt-split) { display: grid; place-items: center }
+#cc-devtools-root :is(.pnt-edge,.pnt-split)::after { content: ""; background: #7b8b9e; width: 30px; height: 3px; border-radius: 4px }
+#cc-devtools-root .pnt-edge::after { height: 30px; width: 3px }
+#cc-devtools-root .pnt-link { margin-left: auto; color: #95d3ff; max-width: 76% }
+#cc-devtools-root .pnt-fields { overflow: auto; padding: 8px 12px; color: #bdc9d8 }
+#cc-devtools-root .pnt-fields strong { display: block; color: #eef5ff; padding: 7px 0 }
+#cc-devtools-root label { display: grid; align-items: center; grid-template-columns: 38% 62%; min-height: 32px }
+#cc-devtools-root input:is([type=checkbox],[type=color]) { justify-self: start; accent-color: #87c3ea }
+#cc-devtools-root .pnt-note:not(:empty) { padding: 5px 12px; color: #f0cc8c }
+#cc-devtools-root output { position: absolute; top: 40px; right: 8px; white-space: pre; background: #10151af5; padding: 12px; border: 1px solid #405064; border-radius: 6px; line-height: 1.9; color: #aad7fa; min-width: 126px }
+#pnt-pick { position: fixed; touch-action: none; cursor: crosshair; z-index: 8888; overflow: hidden }
+#pnt-pick span { position: absolute; right: auto; padding: 2px 6px; border-radius: 4px; pointer-events: none }
