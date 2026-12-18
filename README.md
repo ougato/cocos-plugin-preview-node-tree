@@ -47,15 +47,15 @@
 
 ## 安装步骤
 
-将成品包解压到对应目录，确保目录内直接包含 package.json。也可在项目根目录执行对应命令
+在 Git 项目根目录执行对应版本的命令
 
-- Creator 2.4 · packages/preview-node-tree
+- Creator 2.4
 
     ```sh
     git submodule add -b master https://github.com/ougato/cocos-plugin-preview-node-tree.git packages/preview-node-tree
     ```
 
-- Creator 3.8 · extensions/preview-node-tree
+- Creator 3.8
 
     ```sh
     git submodule add -b master https://github.com/ougato/cocos-plugin-preview-node-tree.git extensions/preview-node-tree
@@ -73,14 +73,14 @@
     git submodule update --remote -- packages/preview-node-tree
     ```
 
-- 将 TAG 替换为版本标签
+- 切换到指定版本，将 `TAG` 替换为版本标签
 
     ```sh
     git -C packages/preview-node-tree fetch --tags
     git -C packages/preview-node-tree switch --detach TAG
     ```
 
-- 同步项目锁定的版本
+- 拉取项目后，同步团队锁定的版本
 
     ```sh
     git submodule update --init -- packages/preview-node-tree
@@ -94,14 +94,14 @@
     git submodule update --remote -- extensions/preview-node-tree
     ```
 
-- 将 TAG 替换为版本标签
+- 切换到指定版本，将 `TAG` 替换为版本标签
 
     ```sh
     git -C extensions/preview-node-tree fetch --tags
     git -C extensions/preview-node-tree switch --detach TAG
     ```
 
-- 同步项目锁定的版本
+- 拉取项目后，同步团队锁定的版本
 
     ```sh
     git submodule update --init -- extensions/preview-node-tree
@@ -134,4 +134,4 @@
 
 ## 授权说明
 
-[MIT 许可证](LICENSE) · [上游许可](NOTICE)
+[MIT 许可证](LICENSE)
