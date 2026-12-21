@@ -7,13 +7,13 @@ exports.query = query;
  * @returns {LocatorTypes.Item} 可序列化的子树
  */
 function snapshot(node) {
-    var _a, _b;
+    var _a, _b, _c;
     const asset = (_b = (_a = node._prefab) === null || _a === void 0 ? void 0 : _a.asset) === null || _b === void 0 ? void 0 : _b._uuid;
     return {
         name: node.name,
         uuid: node.uuid,
         children: node.children.map(snapshot),
-        prefab: asset ? { assetUuid: asset } : undefined,
+        prefab: asset ? { assetUuid: asset, fileId: (_c = node._prefab) === null || _c === void 0 ? void 0 : _c.fileId } : undefined,
     };
 }
 /**

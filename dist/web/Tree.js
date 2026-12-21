@@ -10,6 +10,8 @@ export default class Tree {
         this._expanded = new WeakSet();
         // 有序可见节点
         this._rows = [];
+        // 仅持有视口范围内的按钮
+        this._views = [];
         // 全部可见行占用的滚动空间
         this._space = document.createElement("div");
         // 当前场景
@@ -73,7 +75,10 @@ export default class Tree {
             this._dirty = true;
         }
         if (this._dirty) {
-            this._space.style.height = this._cursor * PanelDefine.ROW + "px";
+            const height = this._cursor * PanelDefine.ROW + "px";
+            if (this._space.style.height !== height) {
+                this._space.style.height = height;
+            }
             this.paint();
         }
         return this._dirty;
@@ -90,40 +95,101 @@ export default class Tree {
         this.choose(this._rows.findIndex((row) => row.item === item));
     }
     /**
-     * 仅为视口内的节点创建按钮
+     * 复用视口内的按钮并更新发生变化的内容
      */
     paint() {
         const view = this._view;
         const start = Math.max(0, Math.floor(view.scrollTop / PanelDefine.ROW) - 1);
         const end = Math.min(this._rows.length, start + Math.ceil(view.clientHeight / PanelDefine.ROW) + 3);
-        const fragment = document.createDocumentFragment();
-        for (let index = start; index < end; index++) {
-            const row = this._rows[index];
-            const button = document.createElement("button");
-            const expanded = this._expanded.has(row.item);
-            button.className = "tree-row" + (this._selected === row.item ? " selected" : "");
-            button.style.top = index * PanelDefine.ROW + "px";
-            button.style.paddingLeft = (this._query ? 6 : 6 + row.depth * 14) + "px";
-            button.style.opacity = row.active ? "1" : "0.55";
-            button.title = row.name;
-            button.tabIndex = -1;
-            const caret = document.createElement("span");
-            caret.textContent = row.count && !this._query ? expanded ? "▾" : "▸" : "";
-            button.append(caret, row.name);
-            button.onclick = (event) => {
-                if (event.target === caret
-                    && row.count
-                    && !this._query) {
-                    this.toggle(row.item);
-                }
-                else {
-                    this.choose(index);
-                }
-                view.focus();
-            };
-            fragment.append(button);
+        const count = Math.max(0, end - start);
+        const isSearching = !!this._query;
+        while (this._views.length > count) {
+            const rowView = this._views.pop();
+            rowView?.button.remove();
         }
-        this._space.replaceChildren(fragment);
+        for (let offset = 0; offset < count; offset++) {
+            const index = start + offset;
+            const row = this._rows[index];
+            const rowView = this._views[offset] ?? this.createView();
+            const button = rowView.button;
+            if (rowView.index !== index) {
+                rowView.index = index;
+                button.style.top = index * PanelDefine.ROW + "px";
+            }
+            if (rowView.row !== row || rowView.isSearching !== isSearching) {
+                if (rowView.row?.item !== row.item) {
+                    rowView.pressed = null;
+                }
+                rowView.row = row;
+                rowView.isSearching = isSearching;
+                button.style.paddingLeft = (isSearching ? 6 : 6 + row.depth * 14) + "px";
+                button.style.opacity = row.active ? "1" : "0.55";
+                button.title = row.name;
+                rowView.text.data = row.name;
+            }
+            const className = "tree-row" + (this._selected === row.item ? " selected" : "");
+            const caret = row.count && !isSearching ? this._expanded.has(row.item) ? "▾" : "▸" : "";
+            if (button.className !== className) {
+                button.className = className;
+            }
+            if (rowView.caret.textContent !== caret) {
+                rowView.caret.textContent = caret;
+            }
+        }
+    }
+    /**
+     * 释放行、场景引用和输入回调
+     */
+    dispose() {
+        this.update(null, "");
+        this._view.onscroll = null;
+        this._view.onkeydown = null;
+    }
+    /**
+     * 创建单个视口行并绑定可更新的索引
+     * @returns {RowView} 新增的视口行
+     */
+    createView() {
+        const button = document.createElement("button");
+        const caret = document.createElement("span");
+        const text = document.createTextNode("");
+        const rowView = {
+            button: button,
+            caret: caret,
+            text: text,
+            index: -1,
+            row: null,
+            isSearching: false,
+            pressed: null,
+        };
+        button.tabIndex = -1;
+        button.append(caret, text);
+        button.onpointerdown = () => {
+            rowView.pressed = this._rows[rowView.index]?.item ?? null;
+        };
+        button.onpointercancel = () => {
+            rowView.pressed = null;
+        };
+        button.onclick = (event) => {
+            const row = this._rows[rowView.index];
+            const isValid = event.detail === 0 || rowView.pressed === row?.item;
+            rowView.pressed = null;
+            if (!row || !isValid) {
+                return;
+            }
+            if (event.target === caret
+                && row.count
+                && !this._query) {
+                this.toggle(row.item);
+            }
+            else {
+                this.choose(rowView.index);
+            }
+            this._view.focus();
+        };
+        this._views.push(rowView);
+        this._space.append(button);
+        return rowView;
     }
     /**
      * 按场景顺序复用没有变化的行
@@ -163,6 +229,7 @@ export default class Tree {
             this._expanded.add(item);
         }
         this.update(this._scene, this._query);
+        this.paint();
     }
     /**
      * 同步选中实例、滚动位置和属性
@@ -173,8 +240,10 @@ export default class Tree {
         if (!row) {
             return;
         }
-        this._selected = row.item;
-        this._select(row.item);
+        if (this._selected !== row.item) {
+            this._selected = row.item;
+            this._select(row.item);
+        }
         const top = index * PanelDefine.ROW;
         const view = this._view;
         if (top < view.scrollTop || top + PanelDefine.ROW > view.scrollTop + view.clientHeight) {
@@ -202,7 +271,9 @@ export default class Tree {
         else if (key === "End") {
             index = this._rows.length - 1;
         }
-        else if (item && key === "ArrowRight" && !this._query) {
+        else if (item
+            && key === "ArrowRight"
+            && !this._query) {
             if (!this._expanded.has(item)) {
                 this.toggle(item);
             }
@@ -210,7 +281,9 @@ export default class Tree {
                 index++;
             }
         }
-        else if (item && key === "ArrowLeft" && !this._query) {
+        else if (item
+            && key === "ArrowLeft"
+            && !this._query) {
             if (this._expanded.has(item)) {
                 this.toggle(item);
             }

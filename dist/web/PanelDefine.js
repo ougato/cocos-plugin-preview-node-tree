@@ -18,8 +18,6 @@ export var PanelDefine;
     PanelDefine.CYCLE_PX = 4;
     // 判定拖动的距离，单位像素
     PanelDefine.DRAG_PX = 6;
-    // 性能数据更新间隔，单位毫秒
-    PanelDefine.STATS_MS = 500;
     // 初次加载样式的超时，单位毫秒
     PanelDefine.STYLE_TIMEOUT_MS = 5000;
     // 定位请求时限，单位毫秒
@@ -28,4 +26,6 @@ export var PanelDefine;
     PanelDefine.WIDTH_KEY = "preview-dock:devtools";
     // 预览工具栏入口
     PanelDefine.ID = "preview-panel-devtools";
+    // 原生工具栏末端容器标记
+    PanelDefine.TOOLBAR_END_ATTRIBUTE = "data-preview-toolbar-end";
 })(PanelDefine || (PanelDefine = {}));

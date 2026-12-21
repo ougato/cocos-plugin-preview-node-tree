@@ -2,10 +2,13 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const Adapter_js_1 = require("../creator2/Adapter.js");
 const LocatorDefine_js_1 = require("./LocatorDefine.js");
+const WindowFocus_js_1 = require("./WindowFocus.js");
 class Locator {
     constructor() {
         // 旧版消息转发方式
         this._legacy = false;
+        // Windows 原生窗口激活会话
+        this._windowFocus = new WindowFocus_js_1.default();
     }
     /**
      * 启用本次会话
@@ -15,6 +18,7 @@ class Locator {
         this.stop();
         this._legacy = legacy;
         this._session = {};
+        this._windowFocus.start();
     }
     /**
      * 终止当前会话和未完成的编辑器请求
@@ -24,6 +28,7 @@ class Locator {
         this._session = undefined;
         (_a = this._task) === null || _a === void 0 ? void 0 : _a.cancel();
         this._task = undefined;
+        this._windowFocus.stop();
     }
     /**
      * 限制定位来源、体积和并发数
@@ -73,7 +78,9 @@ class Locator {
         const task = {
             stopped: false,
             cancel: () => {
+                var _a;
                 task.stopped = true;
+                (_a = task.cancelFocus) === null || _a === void 0 ? void 0 : _a.call(task);
                 rejectTask(new Error("定位已取消"));
             },
         };
@@ -139,18 +146,23 @@ class Locator {
             && Array.isArray(target.path)
             && target.path.length <= LocatorDefine_js_1.LocatorDefine.MAX_DEPTH
             && target.path.every((name) => typeof name === "string" && name.length > 0 && !/[\/\\\x00-\x1f]/.test(name))
+            && (target.identities === undefined
+                || (Array.isArray(target.identities)
+                    && target.identities.length === target.path.length
+                    && target.identities.every((id) => id === null
+                        || (typeof id === "string" && /^[a-zA-Z0-9_+\/-]{1,128}$/.test(id)))))
             && (target.partial === undefined || typeof target.partial === "boolean")
             && Buffer.byteLength(JSON.stringify(target)) <= LocatorDefine_js_1.LocatorDefine.MAX_BYTES;
     }
     /**
-     * 按文件和逐级唯一的节点名定位，切换文件前核对脏状态
+     * 按文件和逐级持久标识定位，切换文件前核对脏状态
      * @param {LocatorTypes.Target} target 目标节点
      * @param {Task} task 当前任务
      * @returns {Promise<string>} 选择后返回提示，编辑器通信中断时拒绝
      */
     async locate(target, task) {
         var _a, _b;
-        const { uuid, path } = target;
+        const { uuid, path, identities } = target;
         const query = async (module, action, ...args) => {
             if (task.stopped) {
                 throw new Error("定位已取消");
@@ -164,6 +176,7 @@ class Locator {
             return value;
         };
         const current = () => query("scene", "query-current-scene");
+        const selection = () => this._legacy ? Editor.Selection.curSelection("node") : Editor.Selection.getSelected("node");
         const info = await query("asset-db", "query-asset-info", uuid);
         if ((info === null || info === void 0 ? void 0 : info.uuid) !== uuid || !((_a = info.url) === null || _a === void 0 ? void 0 : _a.startsWith("db://assets/"))) {
             return "项目中没有对应的文件";
@@ -194,7 +207,7 @@ class Locator {
                     setTimeout(resolve, LocatorDefine_js_1.LocatorDefine.RETRY_MS);
                 });
             }
-            const id = await current();
+            const id = attempt === 0 && previous === uuid ? previous : await current();
             if (id !== uuid) {
                 if (arrived
                     || (id
@@ -218,14 +231,27 @@ class Locator {
                 }
                 node = roots[0];
             }
+            const fileIds = prefab && !this._legacy && (identities === null || identities === void 0 ? void 0 : identities.some(Boolean))
+                ? await query("scene", "execute-scene-script", {
+                    name: "preview-node-tree",
+                    method: "queryIdentities",
+                    args: [],
+                }) : undefined;
             let matched = 0;
             for (const name of path) {
-                const children = (_b = node.children) === null || _b === void 0 ? void 0 : _b.filter((child) => child.name === name);
+                const identity = identities === null || identities === void 0 ? void 0 : identities[matched];
+                const children = (_b = node.children) === null || _b === void 0 ? void 0 : _b.filter((child) => {
+                    var _a, _b;
+                    if (!identity) {
+                        return child.name === name;
+                    }
+                    return (prefab ? (_a = fileIds === null || fileIds === void 0 ? void 0 : fileIds[child.uuid]) !== null && _a !== void 0 ? _a : (_b = child.prefab) === null || _b === void 0 ? void 0 : _b.fileId : child.uuid) === identity;
+                });
                 if (!(children === null || children === void 0 ? void 0 : children.length)) {
                     break;
                 }
                 if (children.length > 1) {
-                    return "同级存在重名节点，未选择";
+                    return identity ? "节点标识重复，未选择" : "同级存在重名节点，未选择";
                 }
                 node = children[0];
                 matched++;
@@ -234,6 +260,9 @@ class Locator {
                 && previous !== uuid
                 && attempt < LocatorDefine_js_1.LocatorDefine.CHILD_RETRIES) {
                 continue;
+            }
+            if (matched < path.length && (identities === null || identities === void 0 ? void 0 : identities[matched])) {
+                return "节点标识已变化，请刷新预览后重试";
             }
             if ((!prefab
                 && !matched)
@@ -245,11 +274,13 @@ class Locator {
             }
             Editor.Selection.clear("node");
             Editor.Selection.select("node", node.uuid);
-            const focused = this.focus();
-            if (await current() !== uuid) {
-                return changed;
+            let selected = selection();
+            if (previous !== uuid || selected.length !== 1 || selected[0] !== node.uuid) {
+                if (await current() !== uuid) {
+                    return changed;
+                }
+                selected = selection();
             }
-            const selected = this._legacy ? Editor.Selection.curSelection("node") : Editor.Selection.getSelected("node");
             if (!selected.includes(node.uuid)) {
                 if (selected.length || retried) {
                     return "未确认节点选择";
@@ -258,27 +289,56 @@ class Locator {
                 continue;
             }
             const warning = target.partial || matched < path.length ? "原节点不在文件中，已定位上级 " + node.name : "";
-            return focused ? warning : (warning || "节点已选中") + "，请切换到 Creator";
+            const focused = await this.focus(task);
+            if (await current() !== uuid) {
+                return changed;
+            }
+            const confirmed = selection();
+            if (!confirmed.includes(node.uuid)) {
+                if (confirmed.length || retried) {
+                    return "未确认节点选择";
+                }
+                retried = true;
+                continue;
+            }
+            return focused ? warning : (warning || "节点已选中") + "，Creator 未能切到前台";
         }
         return "目标文件尚未就绪，请重试";
     }
     /**
-     * 仅在目标窗口唯一时请求聚焦
-     * @returns {boolean} 是否已聚焦
+     * 激活当前项目唯一的编辑器主窗口并确认焦点
+     * @param {Task} task 当前定位任务
+     * @returns {Promise<boolean>} 是否已聚焦
      */
-    focus() {
+    async focus(task) {
+        var _a;
         try {
             const windows = require("electron").BrowserWindow.getAllWindows();
-            const targets = windows.filter((win) => !win.isDestroyed() && !win.getParentWindow() && / - Cocos Creator [23]\.\d+\.\d+\s*$/.test(win.getTitle()));
-            if (targets.length !== 1) {
+            const title = this._legacy ? /^Cocos Creator - .+$/ : / - Cocos Creator 3\.\d+\.\d+\s*$/;
+            const targets = windows.filter((win) => !win.isDestroyed() && !win.getParentWindow() && title.test(win.getTitle()));
+            if (targets.length !== 1 || task.stopped) {
                 return false;
             }
             const win = targets[0];
+            if (task.stopped || win.isDestroyed()) {
+                return false;
+            }
             if (win.isMinimized()) {
                 win.restore();
             }
+            if (!win.isVisible()) {
+                win.show();
+            }
+            (_a = win.moveTop) === null || _a === void 0 ? void 0 : _a.call(win);
             win.focus();
-            return win.isFocused();
+            if (process.platform === "win32") {
+                const focused = await this._windowFocus.activate(win.getNativeWindowHandle(), task);
+                return focused && !win.isDestroyed();
+            }
+            await new Promise((resolve) => {
+                setTimeout(resolve, LocatorDefine_js_1.LocatorDefine.FOCUS_VERIFY_MS);
+            });
+            return !task.stopped && !win.isDestroyed() && win.isFocused();
         }
         catch {
             return false;

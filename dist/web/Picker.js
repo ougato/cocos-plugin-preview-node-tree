@@ -9,8 +9,6 @@ export default class Picker {
      * @param {(item: Item) => void} reveal 选中回调
      */
     constructor(cc, button, selected, reveal) {
-        // 单行文字的复用量尺
-        this._measure = document.createElement("canvas").getContext("2d");
         this._cc = cc;
         this._button = button;
         this._selected = selected;
@@ -42,14 +40,17 @@ export default class Picker {
         surface.innerHTML = '<svg width="100%" height="100%"><polygon fill="#64baff26" stroke="#70d6ff" stroke-width="2"/></svg><span></span>';
         document.body.append(surface);
         let frame = 0;
+        let timer;
+        let bounds;
         let down;
         let pointer;
         let chosen;
         let cycle;
         let dirty = true;
-        let last = 0;
-        const pick = (event, all) => {
-            const rect = canvas.getBoundingClientRect();
+        const pick = (event, all, rect) => {
+            if (rect.width <= 0 || rect.height <= 0) {
+                return undefined;
+            }
             const x = (event.clientX - rect.left) / rect.width;
             const y = (rect.bottom - event.clientY) / rect.height;
             const hits = this.candidates(scene, canvas, x, y, all);
@@ -66,43 +67,76 @@ export default class Picker {
             this.stop();
             console.warn("[preview-node-tree] 拾取已停止", String(error));
         };
-        const update = (now) => {
+        const update = () => {
+            frame = 0;
+            if (signal.aborted || document.hidden) {
+                return;
+            }
             try {
-                draw(now);
+                draw();
             }
             catch (error) {
                 fail(error);
             }
         };
-        const draw = (now) => {
+        const draw = () => {
             if (!canvas.isConnected || this._cc.director.getScene() !== scene) {
                 this.stop();
                 return;
             }
-            if (dirty || now - last > PanelDefine.HOVER_MS) {
-                const rect = canvas.getBoundingClientRect();
+            const rect = canvas.getBoundingClientRect();
+            if (!bounds
+                || rect.left !== bounds.left
+                || rect.top !== bounds.top
+                || rect.width !== bounds.width
+                || rect.height !== bounds.height) {
                 Object.assign(surface.style, {
                     left: rect.left + "px",
                     top: rect.top + "px",
                     width: rect.width + "px",
                     height: rect.height + "px",
                 });
-                if (chosen && !Tree.contains(chosen.item, scene)) {
-                    chosen = undefined;
-                }
-                this.outline(surface, canvas, pointer ? pick(pointer, false) : chosen);
-                last = now;
+                bounds = rect;
+                dirty = true;
+            }
+            if (chosen && !Tree.contains(chosen.item, scene)) {
+                chosen = undefined;
+                dirty = true;
+            }
+            if (dirty
+                || pointer
+                || chosen) {
+                this.outline(surface, canvas, rect, pointer ? pick(pointer, false, rect) : chosen);
                 dirty = false;
             }
-            frame = requestAnimationFrame(update);
+        };
+        const schedule = () => {
+            if (!frame
+                && !signal.aborted
+                && !document.hidden) {
+                frame = requestAnimationFrame(update);
+            }
+        };
+        const visibility = () => {
+            clearInterval(timer);
+            timer = undefined;
+            cancelAnimationFrame(frame);
+            frame = 0;
+            if (!document.hidden && !signal.aborted) {
+                dirty = true;
+                timer = window.setInterval(schedule, PanelDefine.HOVER_MS);
+                schedule();
+            }
         };
         surface.onpointermove = (event) => {
             pointer = event;
             dirty = true;
+            schedule();
         };
         surface.onpointerleave = () => {
             pointer = undefined;
             dirty = true;
+            schedule();
         };
         surface.onpointerdown = (event) => {
             if (event.isPrimary && event.button === 0) {
@@ -124,7 +158,7 @@ export default class Picker {
                 return;
             }
             try {
-                chosen = pick(event, event.altKey);
+                chosen = pick(event, event.altKey, canvas.getBoundingClientRect());
             }
             catch (error) {
                 fail(error);
@@ -133,6 +167,7 @@ export default class Picker {
             cycle = event;
             pointer = undefined;
             dirty = true;
+            schedule();
             if (chosen) {
                 this._reveal(chosen.item);
             }
@@ -162,6 +197,7 @@ export default class Picker {
                     this._reveal(parent);
                     pointer = undefined;
                     dirty = true;
+                    schedule();
                 }
             }
             else {
@@ -174,10 +210,14 @@ export default class Picker {
             capture: true,
         });
         signal.addEventListener("abort", () => {
+            clearInterval(timer);
             cancelAnimationFrame(frame);
             surface.remove();
         });
-        update(performance.now());
+        document.addEventListener("visibilitychange", visibility, {
+            signal: signal,
+        });
+        visibility();
     }
     /**
      * 按相机和绘制逆序命中可见 UI
@@ -294,9 +334,14 @@ export default class Picker {
         const text = String(label.string ?? "");
         if (!text
             || label.font
-            || text.includes("\n")
-            || !this._measure) {
+            || text.includes("\n")) {
             return !!text;
+        }
+        if (this._measure === undefined) {
+            this._measure = document.createElement("canvas").getContext("2d");
+        }
+        if (!this._measure) {
+            return true;
         }
         const size = Number(label.actualFontSize || label.fontSize);
         this._measure.font = (label.isBold ? "bold " : "") + size + "px " + (label.fontFamily || "sans-serif");
@@ -310,9 +355,10 @@ export default class Picker {
      * 将旋转后的四个顶点投影到遮罩并显示节点名
      * @param {HTMLElement} surface 拾取遮罩
      * @param {HTMLCanvasElement} canvas 游戏画布
+     * @param {DOMRect} rect 当前画布位置
      * @param {Hit} hit 当前命中结果
      */
-    outline(surface, canvas, hit) {
+    outline(surface, canvas, rect, hit) {
         const cc = this._cc;
         const polygon = surface.querySelector("polygon");
         const label = surface.querySelector("span");
@@ -321,13 +367,14 @@ export default class Picker {
             || !hit
             || !polygon
             || !label) {
-            polygon?.removeAttribute("points");
-            if (label) {
+            if (polygon?.hasAttribute("points")) {
+                polygon.removeAttribute("points");
+            }
+            if (label && !label.hidden) {
                 label.hidden = true;
             }
             return;
         }
-        const rect = canvas.getBoundingClientRect();
         const points = [[0, 0], [1, 0], [1, 1], [0, 1]].map(([x, y]) => {
             const dx = (x - ui.anchorX) * ui.width;
             const dy = (y - ui.anchorY) * ui.height;
@@ -341,10 +388,23 @@ export default class Picker {
             const size = cc.view.getVisibleSize();
             return [(point.x - origin.x) * rect.width / size.width, rect.height * (1 - (point.y - origin.y) / size.height)];
         });
-        polygon.setAttribute("points", points.map((pair) => pair.join(",")).join(" "));
-        label.hidden = false;
-        label.textContent = hit.item.name;
-        label.style.left = Math.max(0, points[0][0]) + "px";
-        label.style.top = Math.max(0, points[2][1] - 26) + "px";
+        const vertices = points.map((pair) => pair.join(",")).join(" ");
+        const left = Math.max(0, points[0][0]) + "px";
+        const top = Math.max(0, points[2][1] - 26) + "px";
+        if (polygon.getAttribute("points") !== vertices) {
+            polygon.setAttribute("points", vertices);
+        }
+        if (label.hidden) {
+            label.hidden = false;
+        }
+        if (label.textContent !== hit.item.name) {
+            label.textContent = hit.item.name;
+        }
+        if (label.style.left !== left) {
+            label.style.left = left;
+        }
+        if (label.style.top !== top) {
+            label.style.top = top;
+        }
     }
 }

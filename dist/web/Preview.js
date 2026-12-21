@@ -16,6 +16,8 @@ class Preview {
         this._scope = new AbortController();
         // 加载状态与工具栏变化
         this._observer = new MutationObserver(() => this.layout());
+        // 工具栏尺寸变化
+        this._resize = new ResizeObserver(() => this.layout());
         // 插件独立样式
         this._style = document.createElement("style");
         // 保留原始内边距
@@ -53,7 +55,13 @@ class Preview {
                 });
             }
         };
-        document.body.append(button);
+        let end = toolbar.querySelector(`:scope > [${PanelDefine.TOOLBAR_END_ATTRIBUTE}]`);
+        if (!end) {
+            end = document.createElement("div");
+            end.setAttribute(PanelDefine.TOOLBAR_END_ATTRIBUTE, "");
+            toolbar.append(end);
+        }
+        end.append(button);
         const signal = this._scope.signal;
         window.addEventListener("resize", () => this.layout(), {
             signal: signal,
@@ -64,9 +72,12 @@ class Preview {
             if (!event.persisted) {
                 this._scope.abort();
                 this._observer.disconnect();
+                this._resize.disconnect();
                 button.remove();
+                if (!end.childElementCount) {
+                    end.remove();
+                }
                 this._style.remove();
-                toolbar.removeAttribute("data-pnt-tools");
             }
         }, {
             signal: signal,
@@ -79,21 +90,26 @@ class Preview {
             attributes: true,
             attributeFilter: ["data-preview-pending"],
         });
-        toolbar.setAttribute("data-pnt-tools", "");
+        this._resize.observe(toolbar);
         this.layout();
     }
     /**
      * 应用宽度并在窄窗口切换浮层
      */
     layout() {
-        const bounds = this._toolbar.getBoundingClientRect();
-        const edge = PanelDefine.EDGE;
-        this._toggle.hidden = this._toolbar.classList.contains("hide");
-        this._toggle.style.top = Math.max(0, bounds.top + (bounds.height - 34) / 2) + "px";
-        this._toggle.disabled = this._toolbar.classList.contains("disabled") || this._content.hasAttribute("data-preview-pending");
+        const isHidden = this._toolbar.classList.contains("hide");
+        const isDisabled = this._toolbar.classList.contains("disabled") || this._content.hasAttribute("data-preview-pending");
+        if (this._toggle.hidden !== isHidden) {
+            this._toggle.hidden = isHidden;
+        }
+        if (this._toggle.disabled !== isDisabled) {
+            this._toggle.disabled = isDisabled;
+        }
         if (!this._panel) {
             return;
         }
+        const bounds = this._toolbar.getBoundingClientRect();
+        const edge = PanelDefine.EDGE;
         const limit = innerWidth - edge * 2;
         const docked = limit >= PanelDefine.MIN_WIDTH + PanelDefine.GAME_WIDTH;
         const width = Math.min(this._width, docked ? limit - PanelDefine.GAME_WIDTH : limit);
@@ -132,7 +148,7 @@ class Preview {
         }
     }
     /**
-     * 按面板生命周期绑定列表、属性和性能采样
+     * 按面板生命周期绑定列表、属性和拾取
      * @param {EngineTypes.Engine} cc 运行时引擎
      */
     mount(cc) {
@@ -140,15 +156,20 @@ class Preview {
         panel.id = "cc-devtools-root";
         panel.innerHTML = `
             <div class="pnt-edge" role="separator" title="拖动调整宽度"></div>
-            <header>节点树<button class="ccdev-picker" title="拾取节点 · Alt 切换重叠节点 · ↑ 选父节点 · Esc 退出" aria-label="拾取节点">⌖</button>
-                <button class="pnt-stats" aria-label="性能信息">性能</button><button class="pnt-close" aria-label="关闭面板">×</button></header>
+            <header>节点树
+                <button class="ccdev-picker" type="button" title="拾取节点 · Alt 切换重叠节点 · ↑ 选父节点 · Esc 退出" aria-label="拾取节点" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M3 9V5a2 2 0 0 1 2-2h4M15 3h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4M10 10l11 4-5 2-2 5z"/>
+                    </svg>
+                </button>
+                <button class="pnt-close" type="button" aria-label="关闭面板">×</button>
+            </header>
             <input type="search" placeholder="搜索节点" aria-label="搜索节点">
             <div class="pnt-tree" tabindex="0"></div>
             <div class="pnt-split" role="separator" title="拖动调整树高"></div>
             <header>属性<button class="pnt-link" title="在 Creator 中定位"></button></header>
             <div class="pnt-note" role="status"></div>
-            <div class="pnt-fields"></div>
-            <output hidden></output>`;
+            <div class="pnt-fields"></div>`;
         const find = (selector) => {
             const item = panel.querySelector(selector);
             if (!item) {
@@ -158,7 +179,6 @@ class Preview {
         };
         const search = find("input");
         const list = find(".pnt-tree");
-        const stats = find("output");
         const properties = new Properties(cc, find(".pnt-fields"), find(".pnt-link"), find(".pnt-note"));
         const tree = new Tree(list, (item) => properties.show(item));
         const picker = new Picker(cc, find(".ccdev-picker"), () => properties.selected, (item) => {
@@ -166,8 +186,6 @@ class Preview {
             tree.reveal(item);
         });
         let scene = cc.director.getScene();
-        let frames = cc.director.getTotalFrames();
-        let time = performance.now();
         const refresh = () => {
             if (document.hidden) {
                 return;
@@ -180,25 +198,10 @@ class Preview {
             }
             tree.update(current, search.value.trim().toLowerCase());
             properties.update(current);
-            const now = performance.now();
-            if (!stats.hidden && now - time >= PanelDefine.STATS_MS) {
-                const total = cc.director.getTotalFrames();
-                const fps = 1000 * (total - frames) / (now - time);
-                const data = cc.profiler?.stats ?? cc.profiler?._stats ?? {};
-                const lines = ["FPS  " + fps.toFixed(1)];
-                for (const [key, value] of Object.entries(data)) {
-                    const metric = value.counter?._value;
-                    if (key !== "fps" && Number.isFinite(metric)) {
-                        lines.push(key + "  " + metric?.toFixed(2));
-                    }
-                }
-                stats.textContent = lines.join("\n");
-                frames = total;
-                time = now;
-            }
         };
         const resize = new ResizeObserver(() => tree.paint());
-        const interval = window.setInterval(() => {
+        let interval;
+        const sample = () => {
             try {
                 refresh();
             }
@@ -206,23 +209,34 @@ class Preview {
                 this._close?.();
                 console.warn("[preview-node-tree] 更新已停止", String(error));
             }
-        }, PanelDefine.SAMPLE_MS);
+        };
+        const visibility = () => {
+            clearInterval(interval);
+            interval = undefined;
+            if (!document.hidden) {
+                interval = window.setInterval(sample, PanelDefine.SAMPLE_MS);
+                sample();
+            }
+        };
         const sceneEvent = cc.Director?.EVENT_BEFORE_SCENE_LAUNCH;
         const reset = () => {
             picker.stop();
+            scene = null;
+            search.value = "";
             tree.update(null, "");
-            properties.show(null);
         };
         this._padding = this._content.style.paddingRight;
         this._panel = panel;
         this._close = () => {
             this._close = undefined;
             clearInterval(interval);
+            document.removeEventListener("visibilitychange", visibility);
             resize.disconnect();
             if (sceneEvent) {
                 cc.director.off(sceneEvent, reset);
             }
             picker.stop();
+            tree.dispose();
             properties.show(null);
             panel.remove();
             this._content.style.paddingRight = this._padding;
@@ -236,10 +250,6 @@ class Preview {
         this._toggle.title = "节点树";
         this._toggle.setAttribute("aria-expanded", "true");
         find(".pnt-close").onclick = this._close;
-        find(".pnt-stats").onclick = () => {
-            stats.hidden = !stats.hidden;
-            refresh();
-        };
         search.oninput = refresh;
         search.onkeydown = (event) => event.stopPropagation();
         panel.onkeydown = (event) => {
@@ -260,7 +270,8 @@ class Preview {
         this.drag(find(".pnt-split"), false);
         resize.observe(list);
         window.dispatchEvent(new Event("resize"));
-        refresh();
+        document.addEventListener("visibilitychange", visibility);
+        visibility();
     }
     /**
      * 使用指针捕获调整宽度和上下分隔

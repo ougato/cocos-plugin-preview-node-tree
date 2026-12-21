@@ -1,13 +1,16 @@
 {
     "name": "preview-node-tree",
     "title": "节点检查器",
-    "version": "1.1.1",
+    "version": "1.1.2",
     "license": "MIT",
     "package_version": 2,
     "editor": "2.4.13 || 2.4.14 || 2.4.15 || >=3.8.0 <3.8.9",
     "main": "./dist/Main.js",
     "scene-script": "./dist/creator2/Scene.js",
     "contributions": {
+        "scene": {
+            "script": "./dist/creator3/Scene.js"
+        },
         "server": "./dist/Main.js"
     },
     "previewOrder": 100,

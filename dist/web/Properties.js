@@ -43,9 +43,8 @@ class Properties {
             this._root.textContent = "选择节点查看属性";
             return;
         }
-        this.section("Node");
+        this.section("Node", item, "active");
         this.field(item, "name", "名称");
-        this.field(item, "active", "启用");
         const legacy = !this._cc.UITransform;
         for (const axis of ["x", "y", "z"]) {
             if (legacy && axis === "z") {
@@ -74,8 +73,7 @@ class Properties {
             this.color(item);
         }
         for (const component of this._components) {
-            this.section(this._cc.js.getClassName(component));
-            this.field(component, "enabled", "启用");
+            this.section(this._cc.js.getClassName(component), component, "enabled");
             if (this._cc.UITransform && component instanceof this._cc.UITransform) {
                 this.dimensions(component);
             }
@@ -138,13 +136,24 @@ class Properties {
         }
     }
     /**
-     * 添加分组名称
+     * 将启用开关放在节点或组件标题前
      * @param {string} name 组件名称
+     * @param {Model} model 目标实例
+     * @param {string} key 启用状态属性
      */
-    section(name) {
+    section(name, model, key) {
+        const toggle = typeof model[key] === "boolean";
+        const heading = document.createElement(toggle ? "label" : "div");
+        heading.className = "pnt-section";
         const title = document.createElement("strong");
         title.textContent = name;
-        this._root.append(title);
+        if (toggle) {
+            heading.append(this.control("启用 " + name, () => model[key], (value) => {
+                model[key] = value === "true";
+            }));
+        }
+        heading.append(title);
+        this._root.append(heading);
     }
     /**
      * 设置可编辑尺寸与锚点
@@ -193,7 +202,7 @@ class Properties {
         });
     }
     /**
-     * 绑定控件的读取和提交
+     * 添加属性编辑行
      * @param {string} name 字段名
      * @param {() => unknown} read 读取当前值
      * @param {(value: string) => void} write 写入运行实例
@@ -201,13 +210,25 @@ class Properties {
      */
     input(name, read, write, color = false) {
         const label = document.createElement("label");
+        label.append(name, this.control(name, read, write, color));
+        this._root.append(label);
+    }
+    /**
+     * 绑定控件的读取和提交
+     * @param {string} name 控件的无障碍名称
+     * @param {() => unknown} read 读取当前值
+     * @param {(value: string) => void} write 写入运行实例
+     * @param {boolean} color 是否为颜色控件
+     * @returns {HTMLInputElement} 已绑定的控件
+     */
+    control(name, read, write, color = false) {
         const input = document.createElement("input");
         const type = typeof read();
         input.type = color ? "color" : type === "boolean" ? "checkbox" : type === "number" ? "number" : "text";
         input.setAttribute("aria-label", name);
         input.step = "any";
         const refresh = () => {
-            if (document.activeElement === input) {
+            if (type !== "boolean" && document.activeElement === input) {
                 return;
             }
             const value = read();
@@ -228,8 +249,7 @@ class Properties {
         };
         refresh();
         this._sync.push(refresh);
-        label.append(name, input);
-        this._root.append(label);
+        return input;
     }
     /**
      * 优先匹配最近预制体，拒绝不确定的文件
@@ -245,6 +265,7 @@ class Properties {
             return;
         }
         const path = [];
+        const identities = [];
         let uuid = scene.uuid;
         let partial = false;
         for (let node = item; node && node !== scene; node = node.parent) {
@@ -254,18 +275,22 @@ class Properties {
                 uuid = file;
                 break;
             }
-            if (/^Node\./.test(node.uuid)) {
+            // 实例化后的预制体节点也使用运行时 UUID，文件内标识仍然有效
+            const isPrefabNode = Boolean(prefab?.fileId && prefab.root && file);
+            if (/^Node\./.test(node.uuid) && !isPrefabNode) {
                 path.length = 0;
+                identities.length = 0;
                 partial = true;
             }
             else {
                 path.push(Properties._originalNames.get(node) ?? node.name);
+                identities.push(isPrefabNode ? prefab?.fileId ?? null : node.uuid || null);
             }
         }
         const task = new AbortController();
         this._request = task;
         this._link.disabled = true;
-        this._notice.textContent = "正在定位";
+        this._notice.textContent = "";
         const timer = setTimeout(() => task.abort(), PanelDefine.TIMEOUT_MS);
         try {
             const response = await fetch("/preview-node-tree/locate", {
@@ -276,6 +301,7 @@ class Properties {
                 body: JSON.stringify({
                     uuid: uuid,
                     path: path.reverse(),
+                    identities: identities.reverse(),
                     partial: partial,
                 }),
                 signal: task.signal,
