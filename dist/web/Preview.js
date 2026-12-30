@@ -1,4 +1,5 @@
 import { PanelDefine } from "./PanelDefine.js";
+import DockPanel from "./DockPanel.js";
 import Picker from "./Picker.js";
 import Properties from "./Properties.js";
 import Tree from "./Tree.js";
@@ -8,8 +9,9 @@ class Preview {
      * @param {HTMLElement} toolbar 工具栏
      * @param {HTMLElement} content 游戏区域
      * @param {string} css 已加载的面板样式
+     * @param {number} order 工具栏排列序号
      */
-    constructor(toolbar, content, css) {
+    constructor(toolbar, content, css, order) {
         // 工具栏入口
         this._toggle = document.createElement("button");
         // 当前页面级事件
@@ -20,35 +22,26 @@ class Preview {
         this._resize = new ResizeObserver(() => this.layout());
         // 插件独立样式
         this._style = document.createElement("style");
-        // 保留原始内边距
-        this._padding = "";
-        // 用户设置的宽度
-        this._width = PanelDefine.WIDTH;
         this._toolbar = toolbar;
         this._content = content;
         this._style.textContent = css;
         document.head.append(this._style);
-        try {
-            const width = Number(localStorage.getItem(PanelDefine.WIDTH_KEY));
-            if (Number.isFinite(width) && width >= PanelDefine.MIN_WIDTH) {
-                this._width = width;
-            }
-        }
-        catch {
-            this._width = PanelDefine.WIDTH;
-        }
         const button = this._toggle;
         button.id = PanelDefine.ID;
+        button.style.order = String(order);
+        button.classList.add("preview-dock-toggle");
+        button.dataset.panelToggle = PanelDefine.DOCK_ID;
         button.title = "节点树";
         button.setAttribute("aria-label", "节点树");
         button.setAttribute("aria-expanded", "false");
         button.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 7v5M5 16v-4h14v4"/><rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="16" width="6" height="5" rx="1"/><rect x="16" y="16" width="6" height="5" rx="1"/></svg>';
         button.onclick = () => {
-            if (this._close) {
-                this._close();
+            if (this._dock) {
+                this._dock.toggle();
             }
             else if (!this._pending) {
-                this.open().catch((error) => {
+                const popup = DockPanel.preparePopup(PanelDefine.DOCK_ID, PanelDefine.WIDTH);
+                this.open(popup).catch((error) => {
                     this._close?.();
                     button.title = "节点树加载失败，点击重试";
                     console.warn("[preview-node-tree]", String(error));
@@ -94,7 +87,7 @@ class Preview {
         this.layout();
     }
     /**
-     * 应用宽度并在窄窗口切换浮层
+     * 同步工具栏入口可用状态
      */
     layout() {
         const isHidden = this._toolbar.classList.contains("hide");
@@ -105,44 +98,46 @@ class Preview {
         if (this._toggle.disabled !== isDisabled) {
             this._toggle.disabled = isDisabled;
         }
-        if (!this._panel) {
-            return;
-        }
-        const bounds = this._toolbar.getBoundingClientRect();
-        const edge = PanelDefine.EDGE;
-        const limit = innerWidth - edge * 2;
-        const docked = limit >= PanelDefine.MIN_WIDTH + PanelDefine.GAME_WIDTH;
-        const width = Math.min(this._width, docked ? limit - PanelDefine.GAME_WIDTH : limit);
-        this._panel.style.top = Math.max(36, bounds.bottom + edge) + "px";
-        this._panel.style.width = width + "px";
-        this._content.style.paddingRight = docked ? width + edge * 2 + "px" : this._padding;
     }
     /**
      * 加载实际引擎模块并建立面板
+     * @param {Window | null | undefined} popup 用户点击时创建的独立窗口
      * @returns {Promise<void>} 打开完成，模块加载失败时拒绝
      */
-    async open() {
+    async open(popup) {
         const request = new AbortController();
         this._pending = request;
+        const cancelPopup = () => request.abort();
+        popup?.addEventListener("pagehide", cancelPopup, {
+            once: true,
+        });
         const timeout = window.setTimeout(() => request.abort(), PanelDefine.STYLE_TIMEOUT_MS);
         const cancelled = new Promise((resolve) => {
-            request.signal.addEventListener("abort", () => resolve(undefined), {
+            request.signal.addEventListener("abort", () => {
+                popup?.close();
+                resolve(undefined);
+            }, {
                 once: true,
             });
         });
         try {
             const engine = window.cc?.ENGINE_VERSION?.startsWith("2.") ? window.cc : window.System?.import("cc") ?? window.cc;
             const cc = await Promise.race([engine, cancelled]);
-            if (this._scope.signal.aborted || request.signal.aborted) {
+            if (this._scope.signal.aborted || request.signal.aborted || popup?.closed) {
                 return;
             }
             if (!cc?.director?.getScene()) {
                 this._toggle.title = "场景尚未加载，点击重试";
                 return;
             }
-            this.mount(cc);
+            popup?.removeEventListener("pagehide", cancelPopup);
+            this.mount(cc, popup);
         }
         finally {
+            popup?.removeEventListener("pagehide", cancelPopup);
+            if (!this._dock) {
+                popup?.close();
+            }
             clearTimeout(timeout);
             this._pending = undefined;
         }
@@ -150,12 +145,12 @@ class Preview {
     /**
      * 按面板生命周期绑定列表、属性和拾取
      * @param {EngineTypes.Engine} cc 运行时引擎
+     * @param {Window | null | undefined} popup 用户点击时创建的独立窗口
      */
-    mount(cc) {
+    mount(cc, popup) {
         const panel = document.createElement("aside");
         panel.id = "cc-devtools-root";
         panel.innerHTML = `
-            <div class="pnt-edge" role="separator" title="拖动调整宽度"></div>
             <header>节点树
                 <button class="ccdev-picker" type="button" title="拾取节点 · Alt 切换重叠节点 · ↑ 选父节点 · Esc 退出" aria-label="拾取节点" aria-pressed="false">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -187,7 +182,7 @@ class Preview {
         });
         let scene = cc.director.getScene();
         const refresh = () => {
-            if (document.hidden) {
+            if (panel.ownerDocument.hidden || !this._dock?.isVisible()) {
                 return;
             }
             const current = cc.director.getScene();
@@ -201,6 +196,7 @@ class Preview {
         };
         const resize = new ResizeObserver(() => tree.paint());
         let interval;
+        let timerHost = null;
         const sample = () => {
             try {
                 refresh();
@@ -211,10 +207,11 @@ class Preview {
             }
         };
         const visibility = () => {
-            clearInterval(interval);
+            timerHost?.clearInterval(interval);
             interval = undefined;
-            if (!document.hidden) {
-                interval = window.setInterval(sample, PanelDefine.SAMPLE_MS);
+            if (!panel.ownerDocument.hidden && this._dock?.isVisible()) {
+                timerHost = panel.ownerDocument.defaultView;
+                interval = timerHost?.setInterval(sample, PanelDefine.SAMPLE_MS);
                 sample();
             }
         };
@@ -225,11 +222,13 @@ class Preview {
             search.value = "";
             tree.update(null, "");
         };
-        this._padding = this._content.style.paddingRight;
         this._panel = panel;
         this._close = () => {
             this._close = undefined;
-            clearInterval(interval);
+            const dock = this._dock;
+            this._dock = undefined;
+            dock?.dispose();
+            timerHost?.clearInterval(interval);
             document.removeEventListener("visibilitychange", visibility);
             resize.disconnect();
             if (sceneEvent) {
@@ -239,16 +238,13 @@ class Preview {
             tree.dispose();
             properties.show(null);
             panel.remove();
-            this._content.style.paddingRight = this._padding;
             this._panel = undefined;
             this._toggle.setAttribute("aria-expanded", "false");
-            window.dispatchEvent(new Event("resize"));
         };
         if (sceneEvent) {
             cc.director.on(sceneEvent, reset);
         }
         this._toggle.title = "节点树";
-        this._toggle.setAttribute("aria-expanded", "true");
         find(".pnt-close").onclick = this._close;
         search.oninput = refresh;
         search.onkeydown = (event) => event.stopPropagation();
@@ -264,21 +260,33 @@ class Preview {
                 }
             }
         };
-        document.body.append(panel);
-        this.layout();
-        this.drag(find(".pnt-edge"), true);
-        this.drag(find(".pnt-split"), false);
+        this._dock = new DockPanel(this._content, this._toolbar, {
+            id: PanelDefine.DOCK_ID,
+            title: "节点树",
+            width: PanelDefine.WIDTH,
+            min: PanelDefine.MIN_WIDTH,
+            css: this._style.textContent ?? "",
+            toggle: this._toggle,
+            root: panel,
+            header: find("header"),
+            onVisible: (visible) => {
+                if (!visible) {
+                    picker.stop();
+                }
+                visibility();
+            },
+            onClose: () => this._close?.(),
+        });
+        this.drag(find(".pnt-split"));
         resize.observe(list);
-        window.dispatchEvent(new Event("resize"));
         document.addEventListener("visibilitychange", visibility);
-        visibility();
+        this._dock.show(popup);
     }
     /**
-     * 使用指针捕获调整宽度和上下分隔
+     * 使用指针捕获调整上下分隔
      * @param {HTMLElement} handle 拖动手柄
-     * @param {boolean} horizontal 是否为横向调整
      */
-    drag(handle, horizontal) {
+    drag(handle) {
         handle.onpointerdown = (event) => {
             handle.setPointerCapture(event.pointerId);
             event.preventDefault();
@@ -288,26 +296,9 @@ class Preview {
             if (!panel || !handle.hasPointerCapture(event.pointerId)) {
                 return;
             }
-            if (horizontal) {
-                this._width = Math.max(PanelDefine.MIN_WIDTH, innerWidth - event.clientX - PanelDefine.EDGE);
-                this.layout();
-            }
-            else {
-                const bounds = panel.getBoundingClientRect();
-                const height = Math.max(50, Math.min(bounds.height - 180, event.clientY - bounds.top - 80));
-                panel.style.setProperty("--tree", height + "px");
-            }
-        };
-        handle.onlostpointercapture = () => {
-            if (horizontal) {
-                window.dispatchEvent(new Event("resize"));
-                try {
-                    localStorage.setItem(PanelDefine.WIDTH_KEY, String(this._width));
-                }
-                catch {
-                    handle.title = "当前浏览器无法保存宽度";
-                }
-            }
+            const bounds = panel.getBoundingClientRect();
+            const height = Math.max(50, Math.min(bounds.height - 180, event.clientY - bounds.top - 80));
+            panel.style.setProperty("--tree", height + "px");
         };
     }
 }
@@ -319,6 +310,7 @@ async function start() {
     const toolbar = document.querySelector(".toolbar");
     const content = document.getElementById("content");
     const marker = document.querySelector('script[data-preview-toolbar="preview-panel-devtools"]');
+    const order = DockPanel.toolbarOrder(PanelDefine.ID);
     const task = new AbortController();
     const abort = () => task.abort();
     const timeout = setTimeout(abort, PanelDefine.STYLE_TIMEOUT_MS);
@@ -336,7 +328,7 @@ async function start() {
             && content
             && !task.signal.aborted
             && !document.getElementById(PanelDefine.ID)) {
-            new Preview(toolbar, content, css);
+            new Preview(toolbar, content, css, order);
         }
     }
     catch (error) {

@@ -54,11 +54,16 @@ class Locator {
         if (!session) {
             return reply(503, "节点检查器未启用");
         }
-        const { host, origin } = req.headers;
+        const { host, origin, referer } = req.headers;
+        // 调试浏览器可能省略 Origin，仅接受有同源页面及 Fetch Metadata 佐证的请求
+        const sameOrigin = origin === "http://" + host
+            || (origin === undefined
+                && req.headers["sec-fetch-site"] === "same-origin"
+                && Boolean(referer === null || referer === void 0 ? void 0 : referer.startsWith("http://" + host + "/")));
         if (!["::1", "127.0.0.1", "::ffff:127.0.0.1"].includes((_a = req.socket.remoteAddress) !== null && _a !== void 0 ? _a : "")
             || !host
             || !/^(localhost|127\.0\.0\.1):\d+$/.test(host)
-            || origin !== "http://" + host
+            || !sameOrigin
             || req.socket.localPort !== Number(host.split(":")[1])) {
             return reply(403, "仅允许本机当前项目预览");
         }
@@ -189,6 +194,7 @@ class Locator {
             return "未找到有效的预制体或场景节点";
         }
         const previous = await current();
+        const returnScene = this._legacy && prefab && previous !== uuid ? (0, Adapter_js_1.prefabReturnScene)(previous) : undefined;
         const changed = "当前文件已变化，已停止定位";
         if (previous !== uuid) {
             if (await query("scene", "query-dirty") !== false) {
@@ -201,6 +207,7 @@ class Locator {
         }
         let arrived = false;
         let retried = false;
+        let childRetries = 0;
         for (let attempt = 0; attempt < LocatorDefine_js_1.LocatorDefine.MAX_ATTEMPTS; attempt++) {
             if (attempt) {
                 await new Promise((resolve) => {
@@ -211,7 +218,8 @@ class Locator {
             if (id !== uuid) {
                 if (arrived
                     || (id
-                        && id !== previous)) {
+                        && id !== previous
+                        && id !== returnScene)) {
                     return changed;
                 }
                 continue;
@@ -258,7 +266,8 @@ class Locator {
             }
             if (matched < path.length
                 && previous !== uuid
-                && attempt < LocatorDefine_js_1.LocatorDefine.CHILD_RETRIES) {
+                && childRetries < LocatorDefine_js_1.LocatorDefine.CHILD_RETRIES) {
+                childRetries++;
                 continue;
             }
             if (matched < path.length && (identities === null || identities === void 0 ? void 0 : identities[matched])) {
@@ -314,7 +323,7 @@ class Locator {
         var _a;
         try {
             const windows = require("electron").BrowserWindow.getAllWindows();
-            const title = this._legacy ? /^Cocos Creator - .+$/ : / - Cocos Creator 3\.\d+\.\d+\s*$/;
+            const title = this._legacy ? /^(?:【[^】]+】\s*)?Cocos Creator - .+$/ : / - Cocos Creator 3\.\d+\.\d+\s*$/;
             const targets = windows.filter((win) => !win.isDestroyed() && !win.getParentWindow() && title.test(win.getTitle()));
             if (targets.length !== 1 || task.stopped) {
                 return false;

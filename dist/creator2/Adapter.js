@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.install = install;
+exports.prefabReturnScene = prefabReturnScene;
 exports.request = request;
 const fs_1 = require("fs");
 const path_1 = require("path");
@@ -57,6 +58,22 @@ function install(entry, handle) {
     };
 }
 /**
+ * 预制体编辑模式切换另一预制体时，Creator 会先回到宿主场景
+ * @param {unknown} previous 打开目标前的文件标识
+ * @returns {string | undefined} 已确认的宿主场景资源标识
+ */
+function prefabReturnScene(previous) {
+    var _a, _b;
+    const scene = Editor.currentSceneUuid;
+    if (typeof previous === "string"
+        && ((_a = Editor.assetdb.uuidToUrl(previous)) === null || _a === void 0 ? void 0 : _a.endsWith(".prefab"))
+        && scene
+        && ((_b = Editor.assetdb.uuidToUrl(scene)) === null || _b === void 0 ? void 0 : _b.endsWith(".fire"))) {
+        return scene;
+    }
+    return undefined;
+}
+/**
  * 转换旧版资源查询和场景消息
  * @param {string} action 查询操作
  * @param {string} uuid 目标资源标识
@@ -72,8 +89,16 @@ async function request(action, uuid) {
         };
     }
     if (action === "open-asset") {
-        Editor.Selection.select("asset", uuid);
-        Editor.Ipc.sendToAll("assets:open", [uuid]);
+        const url = Editor.assetdb.uuidToUrl(uuid);
+        if (url === null || url === void 0 ? void 0 : url.endsWith(".prefab")) {
+            Editor.Ipc.sendToAll("scene:enter-prefab-edit-mode", uuid);
+        }
+        else if (url === null || url === void 0 ? void 0 : url.endsWith(".fire")) {
+            Editor.Ipc.sendToAll("scene:open-by-uuid", uuid);
+        }
+        else {
+            throw new Error("目标不是场景或预制体");
+        }
         return;
     }
     return new Promise((resolve, reject) => {

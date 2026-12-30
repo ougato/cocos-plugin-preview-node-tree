@@ -228,7 +228,7 @@ class Properties {
         input.setAttribute("aria-label", name);
         input.step = "any";
         const refresh = () => {
-            if (type !== "boolean" && document.activeElement === input) {
+            if (type !== "boolean" && input.ownerDocument.activeElement === input) {
                 return;
             }
             const value = read();

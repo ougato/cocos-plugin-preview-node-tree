@@ -32,6 +32,9 @@ export default class Picker {
         if (!canvas || !scene) {
             return;
         }
+        if (this._button.ownerDocument !== document) {
+            window.focus();
+        }
         this._session = new AbortController();
         const signal = this._session.signal;
         this._button.setAttribute("aria-pressed", "true");
